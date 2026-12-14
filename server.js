@@ -1,6 +1,7 @@
 
 const express = require("express");
 const cors = require("cors");
+const path = require("path");
 
 const app = express();
 
@@ -48,7 +49,7 @@ function calculateRSI(values, period = 14) {
     if (change < 0) losses -= change;
   }
 
-  if (losses === 0) return 100;
+  if (losses === 0) return gains === 0 ? 50 : 100;
 
   const averageGain = gains / period;
   const averageLoss = losses / period;
@@ -57,21 +58,21 @@ function calculateRSI(values, period = 14) {
   return 100 - (100 / (1 + rs));
 }
 
+// Dashboard homepage
 app.get("/", (req, res) => {
-  res.json({
-    bot: "GPT Trade Pro Sniper",
-    status: "online",
-    version: "1.0.0"
-  });
+  res.sendFile(path.join(__dirname, "index.html"));
 });
 
+// Health check
 app.get("/health", (req, res) => {
   res.json({
     status: "healthy",
+    bot: "GPT Trade Pro Sniper",
     timestamp: new Date().toISOString()
   });
 });
 
+// Signal engine
 app.post("/api/signal", async (req, res) => {
   try {
     const { symbol, timeframe, style } = req.body || {};
@@ -82,20 +83,17 @@ app.post("/api/signal", async (req, res) => {
       });
     }
 
+    if (!TWELVE_DATA_API_KEY) {
+      return res.status(503).json({
+        error: "Twelve Data API key is missing in Render."
+      });
+    }
+
     const interval = INTERVALS[timeframe];
 
     if (!interval) {
       return res.status(400).json({
         error: "Unsupported timeframe."
-      });
-    }
-
-    const apiKey =
-      TWELVE_DATA_API_KEY || req.body.apiKey;
-
-    if (!apiKey) {
-      return res.status(503).json({
-        error: "Twelve Data API key is missing."
       });
     }
 
@@ -111,7 +109,7 @@ app.post("/api/signal", async (req, res) => {
     url.searchParams.set("symbol", cleanSymbol);
     url.searchParams.set("interval", interval);
     url.searchParams.set("outputsize", "100");
-    url.searchParams.set("apikey", apiKey);
+    url.searchParams.set("apikey", TWELVE_DATA_API_KEY);
 
     const response = await fetch(url);
 
@@ -154,7 +152,12 @@ app.post("/api/signal", async (req, res) => {
     let signal = null;
     let confidence = 0;
 
-    if (bullish && rsi >= 50 && rsi <= 70 && last > previous) {
+    if (
+      bullish &&
+      rsi >= 50 &&
+      rsi <= 70 &&
+      last > previous
+    ) {
       signal = "BUY";
       confidence = 70;
     } else if (
@@ -180,11 +183,20 @@ app.post("/api/signal", async (req, res) => {
     const highs = recent.map(c => Number(c.high));
     const lows = recent.map(c => Number(c.low));
 
+    if (
+      highs.some(v => !Number.isFinite(v)) ||
+      lows.some(v => !Number.isFinite(v))
+    ) {
+      return res.status(422).json({
+        error: "Invalid candle high/low data."
+      });
+    }
+
     const recentHigh = Math.max(...highs);
     const recentLow = Math.min(...lows);
-    const range = recentHigh - recentLow;
 
     const entry = last;
+
     const stopLoss = signal === "BUY"
       ? recentLow
       : recentHigh;
@@ -215,7 +227,7 @@ app.post("/api/signal", async (req, res) => {
         { name: "EMA 9", value: fastEMA },
         { name: "EMA 21", value: slowEMA },
         { name: "RSI 14", value: rsi },
-        { name: "Recent range", value: range }
+        { name: "Recent range", value: recentHigh - recentLow }
       ],
       forecasts: [],
       marketTime: candles[candles.length - 1].datetime,
