@@ -9,8 +9,9 @@ app.use(cors());
 app.use(express.json({ limit: "100kb" }));
 
 const PORT = process.env.PORT || 3000;
-const TWELVE_DATA_API_KEY = process.env.TWELVE_DATA_API_KEY;
+const API_KEY = process.env.TWELVE_DATA_API_KEY;
 
+// Supported timeframes
 const INTERVALS = {
   "1m": "1min",
   "1min": "1min",
@@ -26,6 +27,16 @@ const INTERVALS = {
   "1day": "1day"
 };
 
+// Forex pip size
+function getPipSize(symbol) {
+  const pair = symbol.replace("/", "").toUpperCase();
+
+  if (!/^[A-Z]{6}$/.test(pair)) return null;
+
+  return pair.endsWith("JPY") ? 0.01 : 0.0001;
+}
+
+// EMA calculation
 function ema(values, period) {
   const multiplier = 2 / (period + 1);
   let result = values[0];
@@ -38,6 +49,7 @@ function ema(values, period) {
   return result;
 }
 
+// RSI calculation
 function calculateRSI(values, period = 14) {
   let gains = 0;
   let losses = 0;
@@ -53,12 +65,13 @@ function calculateRSI(values, period = 14) {
 
   const averageGain = gains / period;
   const averageLoss = losses / period;
+
   const rs = averageGain / averageLoss;
 
   return 100 - (100 / (1 + rs));
 }
 
-// Dashboard homepage
+// Dashboard
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "index.html"));
 });
@@ -67,8 +80,7 @@ app.get("/", (req, res) => {
 app.get("/health", (req, res) => {
   res.json({
     status: "healthy",
-    bot: "GPT Trade Pro Sniper",
-    timestamp: new Date().toISOString()
+    bot: "GPT Trade Pro Sniper"
   });
 });
 
@@ -83,17 +95,17 @@ app.post("/api/signal", async (req, res) => {
       });
     }
 
-    if (!TWELVE_DATA_API_KEY) {
-      return res.status(503).json({
-        error: "Twelve Data API key is missing in Render."
-      });
-    }
-
     const interval = INTERVALS[timeframe];
 
     if (!interval) {
       return res.status(400).json({
         error: "Unsupported timeframe."
+      });
+    }
+
+    if (!API_KEY) {
+      return res.status(503).json({
+        error: "Twelve Data API key is missing in Render."
       });
     }
 
@@ -109,7 +121,7 @@ app.post("/api/signal", async (req, res) => {
     url.searchParams.set("symbol", cleanSymbol);
     url.searchParams.set("interval", interval);
     url.searchParams.set("outputsize", "100");
-    url.searchParams.set("apikey", TWELVE_DATA_API_KEY);
+    url.searchParams.set("apikey", API_KEY);
 
     const response = await fetch(url);
 
@@ -128,6 +140,7 @@ app.post("/api/signal", async (req, res) => {
     }
 
     const candles = market.values.slice().reverse();
+
     const closes = candles.map(c => Number(c.close));
 
     if (
@@ -146,8 +159,13 @@ app.post("/api/signal", async (req, res) => {
     const last = closes[closes.length - 1];
     const previous = closes[closes.length - 2];
 
-    const bullish = fastEMA > slowEMA && last > fastEMA;
-    const bearish = fastEMA < slowEMA && last < fastEMA;
+    const bullish =
+      fastEMA > slowEMA &&
+      last > fastEMA;
+
+    const bearish =
+      fastEMA < slowEMA &&
+      last < fastEMA;
 
     let signal = null;
     let confidence = 0;
@@ -180,6 +198,7 @@ app.post("/api/signal", async (req, res) => {
     }
 
     const recent = candles.slice(-20);
+
     const highs = recent.map(c => Number(c.high));
     const lows = recent.map(c => Number(c.low));
 
@@ -188,7 +207,7 @@ app.post("/api/signal", async (req, res) => {
       lows.some(v => !Number.isFinite(v))
     ) {
       return res.status(422).json({
-        error: "Invalid candle high/low data."
+        error: "Invalid candle data."
       });
     }
 
@@ -205,13 +224,35 @@ app.post("/api/signal", async (req, res) => {
 
     if (!Number.isFinite(risk) || risk <= 0) {
       return res.status(422).json({
-        error: "Unable to calculate a valid stop loss."
+        error: "Invalid stop loss."
       });
     }
 
-    const takeProfit = signal === "BUY"
-      ? entry + risk * 2
-      : entry - risk * 2;
+    let takeProfit;
+    let targetDistance;
+    let targetType;
+
+    const pipSize = getPipSize(cleanSymbol);
+
+    if (pipSize !== null) {
+      // Forex: fixed 10-pip target
+      targetDistance = pipSize * 10;
+
+      takeProfit = signal === "BUY"
+        ? entry + targetDistance
+        : entry - targetDistance;
+
+      targetType = "10 pips";
+    } else {
+      // Gold and Bitcoin: retain a 1:2 risk/reward target.
+      targetDistance = risk * 2;
+
+      takeProfit = signal === "BUY"
+        ? entry + targetDistance
+        : entry - targetDistance;
+
+      targetType = "2R risk/reward";
+    }
 
     return res.json({
       signal,
@@ -222,7 +263,9 @@ app.post("/api/signal", async (req, res) => {
       entry,
       stopLoss,
       takeProfit,
-      riskReward: "1:2",
+      targetDistance,
+      targetType,
+      riskReward: (targetDistance / risk).toFixed(2) + ":1",
       readings: [
         { name: "EMA 9", value: fastEMA },
         { name: "EMA 21", value: slowEMA },
@@ -231,7 +274,7 @@ app.post("/api/signal", async (req, res) => {
       ],
       forecasts: [],
       marketTime: candles[candles.length - 1].datetime,
-      note: "Technical signal estimate, not a guaranteed prediction."
+      note: "Technical estimate, not a guaranteed prediction."
     });
 
   } catch (error) {
@@ -245,6 +288,6 @@ app.post("/api/signal", async (req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `GPT Trade Pro Sniper running on port ${PORT}`
+    "GPT Trade Pro Sniper running on port " + PORT
   );
 });
