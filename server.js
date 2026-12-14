@@ -11,7 +11,17 @@ app.use(express.json({ limit: "100kb" }));
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.TWELVE_DATA_API_KEY;
 
-const VERSION = "3.0.0";
+const VERSION = "3.1.0";
+
+// DEMO ACCOUNT RISK SETTINGS
+const DEMO_BALANCE = Number(
+  process.env.DEMO_ACCOUNT_BALANCE || 39597.26
+);
+
+const DEFAULT_RISK_PERCENT = 0.5;
+const MAX_RISK_PERCENT = 1.0;
+const MAX_OPEN_TRADES = 1;
+const AUTO_TRADING_ENABLED = false;
 
 const INTERVALS = {
   "1m": "1min",
@@ -27,6 +37,24 @@ const INTERVALS = {
   "1D": "1day",
   "1day": "1day"
 };
+
+function getRiskSettings() {
+  return {
+    accountType: "DEMO",
+    accountCurrency: "USD",
+    demoBalance: DEMO_BALANCE,
+    defaultRiskPercent: DEFAULT_RISK_PERCENT,
+    maximumRiskPercent: MAX_RISK_PERCENT,
+    defaultRiskAmount:
+      Number((DEMO_BALANCE * DEFAULT_RISK_PERCENT / 100).toFixed(2)),
+    maximumRiskAmount:
+      Number((DEMO_BALANCE * MAX_RISK_PERCENT / 100).toFixed(2)),
+    maximumOpenTrades: MAX_OPEN_TRADES,
+    automaticTrading: AUTO_TRADING_ENABLED,
+    lotSizeCalculation: "Requires broker contract specifications",
+    tradeLimitStatus: "Requires MT5 open-position connection"
+  };
+}
 
 function ema(values, period) {
   const multiplier = 2 / (period + 1);
@@ -156,7 +184,6 @@ function detectFVG(candles) {
   const a = candles[candles.length - 3];
   const c = candles[candles.length - 1];
 
-  // Three-candle imbalance.
   if (c.low > a.high) {
     result.bullish = true;
     result.bullishZone = {
@@ -182,10 +209,7 @@ function detectZones(candles) {
   const demand = Math.min(...recent.map(c => c.low));
   const supply = Math.max(...recent.map(c => c.high));
 
-  return {
-    demand,
-    supply
-  };
+  return { demand, supply };
 }
 
 function nearZone(price, zone, tolerance) {
@@ -248,16 +272,17 @@ function noSetup(res, details) {
   return res.status(422).json({
     noSetup: true,
     error: "No qualifying BUY or SELL setup.",
+    riskManagement: getRiskSettings(),
     ...details
   });
 }
 
-// Dashboard
+// DASHBOARD
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "index.html"));
 });
 
-// Health
+// HEALTH
 app.get("/health", (req, res) => {
   res.json({
     status: "healthy",
@@ -266,7 +291,15 @@ app.get("/health", (req, res) => {
   });
 });
 
-// Advanced multi-timeframe signal engine
+// RISK SETTINGS
+app.get("/api/risk-settings", (req, res) => {
+  res.json({
+    status: "success",
+    riskManagement: getRiskSettings()
+  });
+});
+
+// SIGNAL ENGINE
 app.post("/api/signal", async (req, res) => {
   try {
     const { symbol, timeframe, style } = req.body || {};
@@ -297,12 +330,17 @@ app.post("/api/signal", async (req, res) => {
       });
     }
 
+    if (!Number.isFinite(DEMO_BALANCE) || DEMO_BALANCE <= 0) {
+      return res.status(503).json({
+        error: "Invalid demo account balance configuration."
+      });
+    }
+
     const cleanSymbol = String(symbol)
       .trim()
       .replace("_", "/")
       .toUpperCase();
 
-    // Selected timeframe plus higher timeframe confirmation.
     const requestedIntervals = [
       interval,
       "1h",
@@ -312,7 +350,6 @@ app.post("/api/signal", async (req, res) => {
 
     const uniqueIntervals = [...new Set(requestedIntervals)];
 
-    // Fetch each required timeframe once.
     const marketResults = await Promise.all(
       uniqueIntervals.map(async currentInterval => ({
         interval: currentInterval,
@@ -348,7 +385,6 @@ app.post("/api/signal", async (req, res) => {
     const bullishMomentum = last > previous;
     const bearishMomentum = last < previous;
 
-    // Higher timeframe confirmation.
     const trend1H = getTrend(markets["1h"]);
     const trend4H = getTrend(markets["4h"]);
     const trend1D = getTrend(markets["1day"]);
@@ -365,13 +401,8 @@ app.post("/api/signal", async (req, res) => {
     const bearishConfirmations =
       higherTrends.filter(t => t === "BEARISH").length;
 
-    // Market structure.
     const structure = analyzeStructure(candles);
-
-    // Fair Value Gap.
     const fvg = detectFVG(candles);
-
-    // Supply and demand.
     const zones = detectZones(candles);
 
     const tolerance = Math.abs(last) * 0.002;
@@ -388,7 +419,6 @@ app.post("/api/signal", async (req, res) => {
       tolerance
     );
 
-    // Directional setup checks.
     const buyChecks = [
       bullishTrend,
       rsi >= 50 && rsi <= 70,
@@ -410,12 +440,8 @@ app.post("/api/signal", async (req, res) => {
     const buyScore = buyChecks.filter(Boolean).length;
     const sellScore = sellChecks.filter(Boolean).length;
 
-    // Require at least two aligned higher timeframes.
-    const buyConfirmed =
-      bullishConfirmations >= 2;
-
-    const sellConfirmed =
-      bearishConfirmations >= 2;
+    const buyConfirmed = bullishConfirmations >= 2;
+    const sellConfirmed = bearishConfirmations >= 2;
 
     let signal = null;
 
@@ -442,7 +468,6 @@ app.post("/api/signal", async (req, res) => {
       });
     }
 
-    // Recent swing-based stop loss.
     const recent = candles.slice(-20);
 
     const recentHigh = Math.max(
@@ -463,7 +488,8 @@ app.post("/api/signal", async (req, res) => {
 
     if (!Number.isFinite(risk) || risk <= 0) {
       return res.status(422).json({
-        error: "Unable to calculate a valid stop loss."
+        error: "Unable to calculate a valid stop loss.",
+        riskManagement: getRiskSettings()
       });
     }
 
@@ -480,11 +506,27 @@ app.post("/api/signal", async (req, res) => {
       targetType = "2R risk/reward";
     }
 
+    const calculatedRiskReward = targetDistance / risk;
+
+    // Reject trades where the target is smaller than the stop distance.
+    if (
+      !Number.isFinite(calculatedRiskReward) ||
+      calculatedRiskReward < 1
+    ) {
+      return noSetup(res, {
+        symbol: cleanSymbol,
+        timeframe,
+        style,
+        reason: "Target is less than 1:1 reward-to-risk.",
+        calculatedRiskReward:
+          Number(calculatedRiskReward.toFixed(2))
+      });
+    }
+
     const takeProfit = signal === "BUY"
       ? entry + targetDistance
       : entry - targetDistance;
 
-    // Rule score, not a statistically measured win probability.
     let confidence =
       70 +
       (signal === "BUY"
@@ -503,6 +545,8 @@ app.post("/api/signal", async (req, res) => {
 
     confidence = Math.min(confidence, 90);
 
+    const riskSettings = getRiskSettings();
+
     return res.json({
       signal,
       confidence,
@@ -518,7 +562,9 @@ app.post("/api/signal", async (req, res) => {
       targetType,
 
       riskReward:
-        (targetDistance / risk).toFixed(2) + ":1",
+        calculatedRiskReward.toFixed(2) + ":1",
+
+      riskManagement: riskSettings,
 
       readings: [
         { name: "EMA 9", value: fastEMA },
@@ -558,8 +604,15 @@ app.post("/api/signal", async (req, res) => {
 
       marketTime: candles[candles.length - 1].datetime,
 
+      execution: {
+        automaticTrading: false,
+        mt5Connected: false,
+        orderSent: false,
+        message: "Signal only. No trade has been placed."
+      },
+
       note:
-        "Rule-based technical estimate, not a guaranteed prediction. Confidence is not a measured win probability."
+        "Rule-based technical estimate, not a guaranteed prediction. Confidence is not a measured win probability. Risk amounts are limits, not lot-size calculations."
     });
 
   } catch (error) {
