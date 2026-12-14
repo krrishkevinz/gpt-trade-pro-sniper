@@ -11,6 +11,8 @@ app.use(express.json({ limit: "100kb" }));
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.TWELVE_DATA_API_KEY;
 
+const VERSION = "3.0.0";
+
 const INTERVALS = {
   "1m": "1min",
   "1min": "1min",
@@ -31,7 +33,8 @@ function ema(values, period) {
   let result = values[0];
 
   for (let i = 1; i < values.length; i++) {
-    result = values[i] * multiplier +
+    result =
+      values[i] * multiplier +
       result * (1 - multiplier);
   }
 
@@ -51,17 +54,14 @@ function calculateRSI(values, period = 14) {
 
   if (losses === 0) return gains === 0 ? 50 : 100;
 
-  const averageGain = gains / period;
-  const averageLoss = losses / period;
-  const rs = averageGain / averageLoss;
+  const rs = (gains / period) / (losses / period);
 
-  return 100 - (100 / (1 + rs));
+  return 100 - 100 / (1 + rs);
 }
 
 function getPipSize(symbol) {
   const pair = symbol.replace("/", "").toUpperCase();
 
-  // Only ordinary six-letter currency pairs.
   if (!/^[A-Z]{6}$/.test(pair)) return null;
 
   if (pair.endsWith("JPY")) return 0.01;
@@ -77,26 +77,44 @@ function roundPrice(value, symbol) {
   ));
 }
 
+function getTrend(candles) {
+  const closes = candles.map(c => c.close);
+
+  if (closes.length < 50) {
+    return { direction: "UNKNOWN" };
+  }
+
+  const fast = ema(closes.slice(-50), 9);
+  const slow = ema(closes.slice(-50), 21);
+  const last = closes[closes.length - 1];
+
+  if (fast > slow && last > fast) {
+    return { direction: "BULLISH", fast, slow };
+  }
+
+  if (fast < slow && last < fast) {
+    return { direction: "BEARISH", fast, slow };
+  }
+
+  return { direction: "NEUTRAL", fast, slow };
+}
+
 function analyzeStructure(candles) {
   const recent = candles.slice(-21, -1);
 
-  const previousHigh = Math.max(
-    ...recent.map(c => Number(c.high))
-  );
-
-  const previousLow = Math.min(
-    ...recent.map(c => Number(c.low))
-  );
+  const previousHigh = Math.max(...recent.map(c => c.high));
+  const previousLow = Math.min(...recent.map(c => c.low));
 
   const last = candles[candles.length - 1];
 
-  const close = Number(last.close);
-  const open = Number(last.open);
-  const high = Number(last.high);
-  const low = Number(last.low);
+  const close = last.close;
+  const open = last.open;
+  const high = last.high;
+  const low = last.low;
 
   const range = high - low;
   const body = Math.abs(close - open);
+
   const lowerWick = Math.min(open, close) - low;
   const upperWick = high - Math.max(open, close);
 
@@ -119,8 +137,119 @@ function analyzeStructure(candles) {
     bullishBOS,
     bearishBOS,
     bullishRejection,
-    bearishRejection
+    bearishRejection,
+    bullishCHOCH: bullishBOS,
+    bearishCHOCH: bearishBOS
   };
+}
+
+function detectFVG(candles) {
+  const result = {
+    bullish: false,
+    bearish: false,
+    bullishZone: null,
+    bearishZone: null
+  };
+
+  if (candles.length < 3) return result;
+
+  const a = candles[candles.length - 3];
+  const c = candles[candles.length - 1];
+
+  // Three-candle imbalance.
+  if (c.low > a.high) {
+    result.bullish = true;
+    result.bullishZone = {
+      low: a.high,
+      high: c.low
+    };
+  }
+
+  if (c.high < a.low) {
+    result.bearish = true;
+    result.bearishZone = {
+      low: c.high,
+      high: a.low
+    };
+  }
+
+  return result;
+}
+
+function detectZones(candles) {
+  const recent = candles.slice(-20);
+
+  const demand = Math.min(...recent.map(c => c.low));
+  const supply = Math.max(...recent.map(c => c.high));
+
+  return {
+    demand,
+    supply
+  };
+}
+
+function nearZone(price, zone, tolerance) {
+  return Math.abs(price - zone) <= tolerance;
+}
+
+async function getMarketData(symbol, interval) {
+  const url = new URL(
+    "https://api.twelvedata.com/time_series"
+  );
+
+  url.searchParams.set("symbol", symbol);
+  url.searchParams.set("interval", interval);
+  url.searchParams.set("outputsize", "120");
+  url.searchParams.set("apikey", API_KEY);
+
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(20000)
+  });
+
+  if (!response.ok) {
+    throw new Error("Market data provider unavailable.");
+  }
+
+  const data = await response.json();
+
+  if (data.status === "error" || !data.values) {
+    throw new Error(
+      data.message || "Market data unavailable."
+    );
+  }
+
+  const candles = data.values
+    .slice()
+    .reverse()
+    .map(c => ({
+      datetime: c.datetime,
+      open: Number(c.open),
+      high: Number(c.high),
+      low: Number(c.low),
+      close: Number(c.close)
+    }));
+
+  if (
+    candles.length < 50 ||
+    candles.some(c =>
+      !Number.isFinite(c.open) ||
+      !Number.isFinite(c.high) ||
+      !Number.isFinite(c.low) ||
+      !Number.isFinite(c.close)
+    )
+  ) {
+    throw new Error("Insufficient valid candle data.");
+  }
+
+  return candles;
+}
+
+function noSetup(res, details) {
+  return res.status(422).json({
+    noSetup: true,
+    error: "No qualifying BUY or SELL setup.",
+    ...details
+  });
 }
 
 // Dashboard
@@ -133,11 +262,11 @@ app.get("/health", (req, res) => {
   res.json({
     status: "healthy",
     bot: "GPT Trade Pro Sniper",
-    version: "2.0.0"
+    version: VERSION
   });
 });
 
-// Advanced signal engine
+// Advanced multi-timeframe signal engine
 app.post("/api/signal", async (req, res) => {
   try {
     const { symbol, timeframe, style } = req.body || {};
@@ -145,6 +274,12 @@ app.post("/api/signal", async (req, res) => {
     if (!symbol || !timeframe) {
       return res.status(400).json({
         error: "Symbol and timeframe are required."
+      });
+    }
+
+    if (!["scalping", "swing"].includes(style)) {
+      return res.status(400).json({
+        error: "Select scalping or swing trading."
       });
     }
 
@@ -167,43 +302,35 @@ app.post("/api/signal", async (req, res) => {
       .replace("_", "/")
       .toUpperCase();
 
-    const url = new URL(
-      "https://api.twelvedata.com/time_series"
+    // Selected timeframe plus higher timeframe confirmation.
+    const requestedIntervals = [
+      interval,
+      "1h",
+      "4h",
+      "1day"
+    ];
+
+    const uniqueIntervals = [...new Set(requestedIntervals)];
+
+    // Fetch each required timeframe once.
+    const marketResults = await Promise.all(
+      uniqueIntervals.map(async currentInterval => ({
+        interval: currentInterval,
+        candles: await getMarketData(
+          cleanSymbol,
+          currentInterval
+        )
+      }))
     );
 
-    url.searchParams.set("symbol", cleanSymbol);
-    url.searchParams.set("interval", interval);
-    url.searchParams.set("outputsize", "100");
-    url.searchParams.set("apikey", API_KEY);
+    const markets = {};
 
-    const response = await fetch(url);
+    marketResults.forEach(item => {
+      markets[item.interval] = item.candles;
+    });
 
-    if (!response.ok) {
-      return res.status(502).json({
-        error: "Market data provider unavailable."
-      });
-    }
-
-    const market = await response.json();
-
-    if (market.status === "error" || !market.values) {
-      return res.status(502).json({
-        error: market.message || "Market data unavailable."
-      });
-    }
-
-    const candles = market.values.slice().reverse();
-
-    const closes = candles.map(c => Number(c.close));
-
-    if (
-      closes.length < 50 ||
-      closes.some(v => !Number.isFinite(v))
-    ) {
-      return res.status(422).json({
-        error: "Insufficient valid candle data."
-      });
-    }
+    const candles = markets[interval];
+    const closes = candles.map(c => c.close);
 
     const fastEMA = ema(closes.slice(-50), 9);
     const slowEMA = ema(closes.slice(-50), 21);
@@ -221,64 +348,110 @@ app.post("/api/signal", async (req, res) => {
     const bullishMomentum = last > previous;
     const bearishMomentum = last < previous;
 
+    // Higher timeframe confirmation.
+    const trend1H = getTrend(markets["1h"]);
+    const trend4H = getTrend(markets["4h"]);
+    const trend1D = getTrend(markets["1day"]);
+
+    const higherTrends = [
+      trend1H.direction,
+      trend4H.direction,
+      trend1D.direction
+    ];
+
+    const bullishConfirmations =
+      higherTrends.filter(t => t === "BULLISH").length;
+
+    const bearishConfirmations =
+      higherTrends.filter(t => t === "BEARISH").length;
+
+    // Market structure.
     const structure = analyzeStructure(candles);
 
+    // Fair Value Gap.
+    const fvg = detectFVG(candles);
+
+    // Supply and demand.
+    const zones = detectZones(candles);
+
+    const tolerance = Math.abs(last) * 0.002;
+
+    const nearDemand = nearZone(
+      last,
+      zones.demand,
+      tolerance
+    );
+
+    const nearSupply = nearZone(
+      last,
+      zones.supply,
+      tolerance
+    );
+
+    // Directional setup checks.
     const buyChecks = [
       bullishTrend,
       rsi >= 50 && rsi <= 70,
       bullishMomentum,
-      structure.bullishBOS || structure.bullishRejection
+      structure.bullishBOS ||
+        structure.bullishRejection ||
+        fvg.bullish
     ];
 
     const sellChecks = [
       bearishTrend,
       rsi >= 30 && rsi <= 50,
       bearishMomentum,
-      structure.bearishBOS || structure.bearishRejection
+      structure.bearishBOS ||
+        structure.bearishRejection ||
+        fvg.bearish
     ];
 
     const buyScore = buyChecks.filter(Boolean).length;
     const sellScore = sellChecks.filter(Boolean).length;
 
-    let signal = null;
-    let confidence = 0;
+    // Require at least two aligned higher timeframes.
+    const buyConfirmed =
+      bullishConfirmations >= 2;
 
-    // Require trend, momentum and structure confirmation.
-    if (buyScore === 4) {
+    const sellConfirmed =
+      bearishConfirmations >= 2;
+
+    let signal = null;
+
+    if (buyScore === 4 && buyConfirmed) {
       signal = "BUY";
-      confidence = 75 + (structure.bullishBOS ? 5 : 0);
-    } else if (sellScore === 4) {
+    } else if (sellScore === 4 && sellConfirmed) {
       signal = "SELL";
-      confidence = 75 + (structure.bearishBOS ? 5 : 0);
     }
 
     if (!signal) {
-      return res.status(422).json({
-        noSetup: true,
-        error: "No qualifying BUY or SELL setup.",
+      return noSetup(res, {
         symbol: cleanSymbol,
         timeframe,
+        style,
         buyScore,
-        sellScore
+        sellScore,
+        bullishConfirmations,
+        bearishConfirmations,
+        higherTimeframeTrends: {
+          "1H": trend1H.direction,
+          "4H": trend4H.direction,
+          "1D": trend1D.direction
+        }
       });
     }
 
+    // Recent swing-based stop loss.
     const recent = candles.slice(-20);
 
-    const highs = recent.map(c => Number(c.high));
-    const lows = recent.map(c => Number(c.low));
+    const recentHigh = Math.max(
+      ...recent.map(c => c.high)
+    );
 
-    if (
-      highs.some(v => !Number.isFinite(v)) ||
-      lows.some(v => !Number.isFinite(v))
-    ) {
-      return res.status(422).json({
-        error: "Invalid candle data."
-      });
-    }
-
-    const recentHigh = Math.max(...highs);
-    const recentLow = Math.min(...lows);
+    const recentLow = Math.min(
+      ...recent.map(c => c.low)
+    );
 
     const entry = last;
 
@@ -303,8 +476,6 @@ app.post("/api/signal", async (req, res) => {
       targetDistance = pipSize * 10;
       targetType = "10 pips";
     } else {
-      // Gold and Bitcoin require separate broker-specific
-      // target settings before automatic trading.
       targetDistance = risk * 2;
       targetType = "2R risk/reward";
     }
@@ -313,48 +484,98 @@ app.post("/api/signal", async (req, res) => {
       ? entry + targetDistance
       : entry - targetDistance;
 
+    // Rule score, not a statistically measured win probability.
+    let confidence =
+      70 +
+      (signal === "BUY"
+        ? bullishConfirmations
+        : bearishConfirmations) * 5;
+
+    if (
+      signal === "BUY" &&
+      (structure.bullishBOS || fvg.bullish)
+    ) confidence += 5;
+
+    if (
+      signal === "SELL" &&
+      (structure.bearishBOS || fvg.bearish)
+    ) confidence += 5;
+
+    confidence = Math.min(confidence, 90);
+
     return res.json({
       signal,
       confidence,
       symbol: cleanSymbol,
       timeframe,
-      style: style || "swing",
+      style,
+
       entry: roundPrice(entry, cleanSymbol),
       stopLoss: roundPrice(stopLoss, cleanSymbol),
       takeProfit: roundPrice(takeProfit, cleanSymbol),
+
       targetDistance,
       targetType,
-      riskReward: (targetDistance / risk).toFixed(2) + ":1",
+
+      riskReward:
+        (targetDistance / risk).toFixed(2) + ":1",
+
       readings: [
         { name: "EMA 9", value: fastEMA },
         { name: "EMA 21", value: slowEMA },
         { name: "RSI 14", value: rsi },
-        { name: "Buy structure score", value: buyScore },
-        { name: "Sell structure score", value: sellScore },
+        { name: "BUY score", value: buyScore },
+        { name: "SELL score", value: sellScore },
+        { name: "Higher TF bullish", value: bullishConfirmations },
+        { name: "Higher TF bearish", value: bearishConfirmations },
         { name: "Swing high", value: recentHigh },
         { name: "Swing low", value: recentLow }
       ],
+
+      higherTimeframeTrends: {
+        "1H": trend1H.direction,
+        "4H": trend4H.direction,
+        "1D": trend1D.direction
+      },
+
       structure: {
         bullishBOS: structure.bullishBOS,
         bearishBOS: structure.bearishBOS,
+        bullishCHOCH: structure.bullishCHOCH,
+        bearishCHOCH: structure.bearishCHOCH,
         bullishRejection: structure.bullishRejection,
         bearishRejection: structure.bearishRejection
       },
+
+      fairValueGap: fvg,
+
+      supplyDemand: {
+        demand: zones.demand,
+        supply: zones.supply,
+        nearDemand,
+        nearSupply
+      },
+
       marketTime: candles[candles.length - 1].datetime,
-      note: "Technical estimate, not a guaranteed prediction."
+
+      note:
+        "Rule-based technical estimate, not a guaranteed prediction. Confidence is not a measured win probability."
     });
 
   } catch (error) {
     console.error("Signal error:", error.message);
 
     return res.status(500).json({
-      error: "Signal engine error."
+      error: error.message || "Signal engine error."
     });
   }
 });
 
 app.listen(PORT, () => {
   console.log(
-    "GPT Trade Pro Sniper running on port " + PORT
+    "GPT Trade Pro Sniper v" +
+    VERSION +
+    " running on port " +
+    PORT
   );
 });
