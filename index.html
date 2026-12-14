@@ -1,0 +1,145 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPT Trade Pro Sniper</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101722;color:#edf5ff;font-family:Arial,sans-serif;padding:18px}
+.wrap{max-width:650px;margin:auto}
+header{text-align:center;padding:20px 0}
+h1{color:#22e6d0;margin:5px}
+.sub{color:#91a2b8;font-size:13px}
+.card{background:#202c3d;border:1px solid #35465c;border-radius:15px;padding:17px;margin:14px 0}
+label{display:block;color:#a9bacd;font-size:13px;margin:12px 0 6px}
+select,input{width:100%;padding:13px;background:#111c2b;color:white;border:1px solid #53657b;border-radius:9px;font-size:15px}
+button{width:100%;padding:15px;border:0;border-radius:9px;background:#22e6d0;color:#07151b;font-size:16px;font-weight:bold;margin-top:16px}
+button:disabled{opacity:.5}
+.signal{text-align:center;font-size:30px;font-weight:bold;padding:15px}
+.buy{color:#21e6ae}.sell{color:#ff6879}
+.value{font-size:21px;font-weight:bold;margin-top:5px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.small{color:#91a2b8;font-size:12px}
+#status{color:#f4c66b;text-align:center;margin:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>GPT TRADE PRO</h1>
+<div class="sub">SNIPER BOT · LIVE MARKET ANALYSIS</div>
+</header>
+
+<div class="card">
+<label>Market</label>
+<select id="symbol">
+<option>EUR/USD</option>
+<option>GBP/USD</option>
+<option>USD/JPY</option>
+<option>USD/CHF</option>
+<option>USD/CAD</option>
+<option>AUD/USD</option>
+<option>NZD/USD</option>
+<option>EUR/JPY</option>
+<option>GBP/JPY</option>
+<option>AUD/CAD</option>
+<option>XAU/USD</option>
+<option>BTC/USD</option>
+</select>
+
+<label>Trading style</label>
+<select id="style">
+<option value="scalping">Scalping</option>
+<option value="swing">Swing trading</option>
+</select>
+
+<label>Timeframe</label>
+<select id="timeframe">
+<option value="1min">1 minute</option>
+<option value="5min">5 minutes</option>
+<option value="15min">15 minutes</option>
+<option value="30min">30 minutes</option>
+<option value="1h">1 hour</option>
+<option value="4h">4 hours</option>
+<option value="1day">1 day</option>
+</select>
+
+<button id="scan" onclick="scanMarket()">SCAN MARKET</button>
+<div id="status">Ready to scan</div>
+</div>
+
+<div class="card">
+<div class="small">SIGNAL</div>
+<div id="signal" class="signal">---</div>
+<div class="grid">
+<div><div class="small">ENTRY</div><div id="entry" class="value">---</div></div>
+<div><div class="small">CONFIDENCE</div><div id="confidence" class="value">---</div></div>
+<div><div class="small">STOP LOSS</div><div id="sl" class="value">---</div></div>
+<div><div class="small">TAKE PROFIT</div><div id="tp" class="value">---</div></div>
+</div>
+</div>
+
+<div class="card">
+<div class="small">TECHNICAL READINGS</div>
+<div id="readings">No analysis yet.</div>
+</div>
+
+<div class="sub" style="text-align:center">
+Signals are estimates, not guaranteed results. Automatic trading is not enabled.
+</div>
+</div>
+
+<script>
+const API = "https://gpt-trade-pro-sniper-1.onrender.com";
+
+async function scanMarket(){
+ const btn=document.getElementById("scan");
+ const status=document.getElementById("status");
+ btn.disabled=true;
+ btn.textContent="SCANNING...";
+ status.textContent="Getting market data...";
+ document.getElementById("signal").textContent="---";
+ document.getElementById("signal").className="signal";
+
+ try{
+  const response=await fetch(API+"/api/signal",{
+   method:"POST",
+   headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({
+    symbol:document.getElementById("symbol").value,
+    timeframe:document.getElementById("timeframe").value,
+    style:document.getElementById("style").value
+   })
+  });
+
+  const data=await response.json();
+
+  if(!response.ok) throw new Error(data.error||"Signal unavailable");
+
+  document.getElementById("signal").textContent=data.signal;
+  document.getElementById("signal").className=
+   "signal "+(data.signal==="BUY"?"buy":"sell");
+
+  document.getElementById("entry").textContent=data.entry;
+  document.getElementById("confidence").textContent=data.confidence+"%";
+  document.getElementById("sl").textContent=data.stopLoss;
+  document.getElementById("tp").textContent=data.takeProfit;
+
+  document.getElementById("readings").innerHTML=
+   (data.readings||[]).map(r=>
+    "<p>"+r.name+": <b>"+Number(r.value).toFixed(4)+"</b></p>"
+   ).join("");
+
+  status.textContent="Analysis completed · "+data.symbol;
+ }catch(error){
+  status.textContent="Scan error: "+error.message;
+ }finally{
+  btn.disabled=false;
+  btn.textContent="SCAN MARKET";
+ }
+}
+</script>
+</body>
+</html>
