@@ -3,81 +3,157 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101722">
 <title>GPT Trade Pro Sniper</title>
+
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#101722;color:#edf5ff;font-family:Arial,sans-serif;padding:18px}
+body{
+ margin:0;background:#101722;color:#edf5ff;
+ font-family:Arial,sans-serif;padding:18px
+}
 .wrap{max-width:650px;margin:auto}
 header{text-align:center;padding:20px 0}
 h1{color:#22e6d0;margin:5px}
 .sub{color:#91a2b8;font-size:13px}
-.card{background:#202c3d;border:1px solid #35465c;border-radius:15px;padding:17px;margin:14px 0}
-label{display:block;color:#a9bacd;font-size:13px;margin:12px 0 6px}
-select,input{width:100%;padding:13px;background:#111c2b;color:white;border:1px solid #53657b;border-radius:9px;font-size:15px}
-button{width:100%;padding:15px;border:0;border-radius:9px;background:#22e6d0;color:#07151b;font-size:16px;font-weight:bold;margin-top:16px}
+.card{
+ background:#202c3d;border:1px solid #35465c;
+ border-radius:15px;padding:17px;margin:14px 0
+}
+label{
+ display:block;color:#a9bacd;font-size:13px;
+ margin:12px 0 6px
+}
+select{
+ width:100%;padding:13px;background:#111c2b;
+ color:white;border:1px solid #53657b;
+ border-radius:9px;font-size:15px
+}
+button{
+ width:100%;padding:15px;border:0;border-radius:9px;
+ background:#22e6d0;color:#07151b;font-size:16px;
+ font-weight:bold;margin-top:16px
+}
 button:disabled{opacity:.5}
 .signal{text-align:center;font-size:30px;font-weight:bold;padding:15px}
-.buy{color:#21e6ae}.sell{color:#ff6879}
-.value{font-size:21px;font-weight:bold;margin-top:5px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.buy{color:#21e6ae}
+.sell{color:#ff6879}
+.value{font-size:20px;font-weight:bold;margin-top:5px;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .small{color:#91a2b8;font-size:12px}
-#status{color:#f4c66b;text-align:center;margin:12px}
+#status{color:#f4c66b;text-align:center;margin:12px;overflow-wrap:anywhere}
+.target{color:#22e6d0}
+.footer{text-align:center;color:#91a2b8;font-size:12px;padding:15px}
 </style>
 </head>
+
 <body>
 <div class="wrap">
+
 <header>
 <h1>GPT TRADE PRO</h1>
-<div class="sub">SNIPER BOT · LIVE MARKET ANALYSIS</div>
+<div class="sub">SNIPER BOT · MARKET ANALYSIS</div>
 </header>
 
 <div class="card">
+
 <label>Market</label>
 <select id="symbol">
-<option>EUR/USD</option>
-<option>GBP/USD</option>
-<option>USD/JPY</option>
-<option>USD/CHF</option>
-<option>USD/CAD</option>
-<option>AUD/USD</option>
-<option>NZD/USD</option>
-<option>EUR/JPY</option>
-<option>GBP/JPY</option>
-<option>AUD/CAD</option>
-<option>XAU/USD</option>
-<option>BTC/USD</option>
+<optgroup label="Major Forex Pairs">
+<option value="EUR/USD">EUR/USD</option>
+<option value="GBP/USD">GBP/USD</option>
+<option value="USD/JPY">USD/JPY</option>
+<option value="USD/CHF">USD/CHF</option>
+<option value="USD/CAD">USD/CAD</option>
+<option value="AUD/USD">AUD/USD</option>
+<option value="NZD/USD">NZD/USD</option>
+</optgroup>
+
+<optgroup label="Minor Forex Pairs">
+<option value="EUR/GBP">EUR/GBP</option>
+<option value="EUR/JPY">EUR/JPY</option>
+<option value="EUR/CHF">EUR/CHF</option>
+<option value="EUR/AUD">EUR/AUD</option>
+<option value="EUR/CAD">EUR/CAD</option>
+<option value="EUR/NZD">EUR/NZD</option>
+<option value="GBP/JPY">GBP/JPY</option>
+<option value="GBP/CHF">GBP/CHF</option>
+<option value="GBP/AUD">GBP/AUD</option>
+<option value="GBP/CAD">GBP/CAD</option>
+<option value="GBP/NZD">GBP/NZD</option>
+<option value="AUD/JPY">AUD/JPY</option>
+<option value="AUD/CAD">AUD/CAD</option>
+<option value="AUD/CHF">AUD/CHF</option>
+<option value="AUD/NZD">AUD/NZD</option>
+<option value="NZD/JPY">NZD/JPY</option>
+<option value="NZD/CAD">NZD/CAD</option>
+<option value="CAD/JPY">CAD/JPY</option>
+<option value="CHF/JPY">CHF/JPY</option>
+</optgroup>
+
+<optgroup label="Other Markets">
+<option value="XAU/USD">XAU/USD - Gold</option>
+<option value="BTC/USD">BTC/USD - Bitcoin</option>
+</optgroup>
 </select>
 
-<label>Trading style</label>
+<label>Trading Style</label>
 <select id="style">
 <option value="scalping">Scalping</option>
-<option value="swing">Swing trading</option>
+<option value="swing">Swing Trading</option>
 </select>
 
 <label>Timeframe</label>
 <select id="timeframe">
-<option value="1min">1 minute</option>
-<option value="5min">5 minutes</option>
-<option value="15min">15 minutes</option>
-<option value="30min">30 minutes</option>
-<option value="1h">1 hour</option>
-<option value="4h">4 hours</option>
-<option value="1day">1 day</option>
+<option value="1min">1 Minute</option>
+<option value="5min" selected>5 Minutes</option>
+<option value="15min">15 Minutes</option>
+<option value="30min">30 Minutes</option>
+<option value="1h">1 Hour</option>
+<option value="4h">4 Hours</option>
+<option value="1day">1 Day</option>
 </select>
 
 <button id="scan" onclick="scanMarket()">SCAN MARKET</button>
 <div id="status">Ready to scan</div>
+
 </div>
 
 <div class="card">
-<div class="small">SIGNAL</div>
+<div class="small">TRADING SIGNAL</div>
 <div id="signal" class="signal">---</div>
+
 <div class="grid">
-<div><div class="small">ENTRY</div><div id="entry" class="value">---</div></div>
-<div><div class="small">CONFIDENCE</div><div id="confidence" class="value">---</div></div>
-<div><div class="small">STOP LOSS</div><div id="sl" class="value">---</div></div>
-<div><div class="small">TAKE PROFIT</div><div id="tp" class="value">---</div></div>
+<div>
+<div class="small">ENTRY</div>
+<div id="entry" class="value">---</div>
+</div>
+
+<div>
+<div class="small">CONFIDENCE</div>
+<div id="confidence" class="value">---</div>
+</div>
+
+<div>
+<div class="small">STOP LOSS</div>
+<div id="sl" class="value">---</div>
+</div>
+
+<div>
+<div class="small">TAKE PROFIT</div>
+<div id="tp" class="value target">---</div>
+</div>
+
+<div>
+<div class="small">TARGET DISTANCE</div>
+<div id="distance" class="value target">---</div>
+</div>
+
+<div>
+<div class="small">TARGET TYPE</div>
+<div id="targetType" class="value target">---</div>
+</div>
 </div>
 </div>
 
@@ -86,58 +162,103 @@ button:disabled{opacity:.5}
 <div id="readings">No analysis yet.</div>
 </div>
 
-<div class="sub" style="text-align:center">
-Signals are estimates, not guaranteed results. Automatic trading is not enabled.
+<div class="footer">
+Signals are estimates, not guaranteed results.
+Automatic MT5 trading is not enabled.
 </div>
+
 </div>
 
 <script>
 const API = "https://gpt-trade-pro-sniper-1.onrender.com";
 
-async function scanMarket(){
- const btn=document.getElementById("scan");
- const status=document.getElementById("status");
- btn.disabled=true;
- btn.textContent="SCANNING...";
- status.textContent="Getting market data...";
- document.getElementById("signal").textContent="---";
- document.getElementById("signal").className="signal";
+function displayPrice(value) {
+ const number = Number(value);
+ if (!Number.isFinite(number)) return "---";
+ return number.toFixed(number >= 100 ? 2 : 5);
+}
 
- try{
-  const response=await fetch(API+"/api/signal",{
-   method:"POST",
-   headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({
-    symbol:document.getElementById("symbol").value,
-    timeframe:document.getElementById("timeframe").value,
-    style:document.getElementById("style").value
+async function scanMarket() {
+ const btn = document.getElementById("scan");
+ const status = document.getElementById("status");
+
+ btn.disabled = true;
+ btn.textContent = "SCANNING...";
+ status.textContent = "Getting market data...";
+
+ document.getElementById("signal").textContent = "---";
+ document.getElementById("signal").className = "signal";
+
+ [
+ "entry","confidence","sl","tp","distance","targetType"
+ ].forEach(id => {
+ document.getElementById(id).textContent = "---";
+ });
+
+ document.getElementById("readings").textContent = "Analysing...";
+
+ try {
+  const response = await fetch(API + "/api/signal", {
+   method: "POST",
+   headers: {"Content-Type":"application/json"},
+   body: JSON.stringify({
+    symbol: document.getElementById("symbol").value,
+    timeframe: document.getElementById("timeframe").value,
+    style: document.getElementById("style").value
    })
   });
 
-  const data=await response.json();
+  const data = await response.json();
 
-  if(!response.ok) throw new Error(data.error||"Signal unavailable");
+  if (!response.ok) {
+   throw new Error(data.error || "Signal unavailable");
+  }
 
-  document.getElementById("signal").textContent=data.signal;
-  document.getElementById("signal").className=
-   "signal "+(data.signal==="BUY"?"buy":"sell");
+  if (data.signal !== "BUY" && data.signal !== "SELL") {
+   throw new Error("No valid directional signal returned.");
+  }
 
-  document.getElementById("entry").textContent=data.entry;
-  document.getElementById("confidence").textContent=data.confidence+"%";
-  document.getElementById("sl").textContent=data.stopLoss;
-  document.getElementById("tp").textContent=data.takeProfit;
+  document.getElementById("signal").textContent = data.signal;
+  document.getElementById("signal").className =
+   "signal " + (data.signal === "BUY" ? "buy" : "sell");
 
-  document.getElementById("readings").innerHTML=
-   (data.readings||[]).map(r=>
-    "<p>"+r.name+": <b>"+Number(r.value).toFixed(4)+"</b></p>"
-   ).join("");
+  document.getElementById("entry").textContent = displayPrice(data.entry);
+  document.getElementById("confidence").textContent =
+   Number(data.confidence) + "%";
+  document.getElementById("sl").textContent = displayPrice(data.stopLoss);
+  document.getElementById("tp").textContent = displayPrice(data.takeProfit);
 
-  status.textContent="Analysis completed · "+data.symbol;
- }catch(error){
-  status.textContent="Scan error: "+error.message;
- }finally{
-  btn.disabled=false;
-  btn.textContent="SCAN MARKET";
+  document.getElementById("distance").textContent =
+   data.targetType === "10 pips"
+    ? "10 pips"
+    : displayPrice(data.targetDistance);
+
+  document.getElementById("targetType").textContent =
+   data.targetType || "Not specified";
+
+  const readings = document.getElementById("readings");
+  readings.replaceChildren();
+
+  (data.readings || []).forEach(item => {
+   const p = document.createElement("p");
+   const value = Number(item.value);
+
+   p.textContent = item.name + ": " +
+    (Number.isFinite(value) ? value.toFixed(4) : "N/A");
+
+   readings.appendChild(p);
+  });
+
+  status.textContent =
+   "Analysis completed · " + data.symbol + " · " + data.timeframe;
+
+ } catch(error) {
+  status.textContent = "Scan error: " + error.message;
+  document.getElementById("readings").textContent =
+   "No valid analysis available.";
+ } finally {
+  btn.disabled = false;
+  btn.textContent = "SCAN MARKET";
  }
 }
 </script>
