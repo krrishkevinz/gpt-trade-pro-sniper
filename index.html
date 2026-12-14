@@ -9,36 +9,20 @@
 
 <style>
 *{box-sizing:border-box}
-body{
- margin:0;background:#101722;color:#edf5ff;
- font-family:Arial,sans-serif;padding:18px
-}
+body{margin:0;background:#101722;color:#edf5ff;font-family:Arial,sans-serif;padding:18px}
 .wrap{max-width:650px;margin:auto}
 header{text-align:center;padding:20px 0}
 h1{color:#22e6d0;margin:5px}
 .sub{color:#91a2b8;font-size:13px}
-.card{
- background:#202c3d;border:1px solid #35465c;
- border-radius:15px;padding:17px;margin:14px 0
-}
-label{
- display:block;color:#a9bacd;font-size:13px;
- margin:12px 0 6px
-}
-select{
- width:100%;padding:13px;background:#111c2b;
- color:white;border:1px solid #53657b;
- border-radius:9px;font-size:15px
-}
-button{
- width:100%;padding:15px;border:0;border-radius:9px;
- background:#22e6d0;color:#07151b;font-size:16px;
- font-weight:bold;margin-top:16px
-}
+.card{background:#202c3d;border:1px solid #35465c;border-radius:15px;padding:17px;margin:14px 0}
+label{display:block;color:#a9bacd;font-size:13px;margin:12px 0 6px}
+select{width:100%;padding:13px;background:#111c2b;color:white;border:1px solid #53657b;border-radius:9px;font-size:15px}
+button{width:100%;padding:15px;border:0;border-radius:9px;background:#22e6d0;color:#07151b;font-size:16px;font-weight:bold;margin-top:16px}
 button:disabled{opacity:.5}
 .signal{text-align:center;font-size:30px;font-weight:bold;padding:15px}
 .buy{color:#21e6ae}
 .sell{color:#ff6879}
+.no-setup{color:#f4c66b}
 .value{font-size:20px;font-weight:bold;margin-top:5px;overflow-wrap:anywhere}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .small{color:#91a2b8;font-size:12px}
@@ -117,7 +101,6 @@ button:disabled{opacity:.5}
 
 <button id="scan" onclick="scanMarket()">SCAN MARKET</button>
 <div id="status">Ready to scan</div>
-
 </div>
 
 <div class="card">
@@ -125,35 +108,12 @@ button:disabled{opacity:.5}
 <div id="signal" class="signal">---</div>
 
 <div class="grid">
-<div>
-<div class="small">ENTRY</div>
-<div id="entry" class="value">---</div>
-</div>
-
-<div>
-<div class="small">CONFIDENCE</div>
-<div id="confidence" class="value">---</div>
-</div>
-
-<div>
-<div class="small">STOP LOSS</div>
-<div id="sl" class="value">---</div>
-</div>
-
-<div>
-<div class="small">TAKE PROFIT</div>
-<div id="tp" class="value target">---</div>
-</div>
-
-<div>
-<div class="small">TARGET DISTANCE</div>
-<div id="distance" class="value target">---</div>
-</div>
-
-<div>
-<div class="small">TARGET TYPE</div>
-<div id="targetType" class="value target">---</div>
-</div>
+<div><div class="small">ENTRY</div><div id="entry" class="value">---</div></div>
+<div><div class="small">CONFIDENCE</div><div id="confidence" class="value">---</div></div>
+<div><div class="small">STOP LOSS</div><div id="sl" class="value">---</div></div>
+<div><div class="small">TAKE PROFIT</div><div id="tp" class="value target">---</div></div>
+<div><div class="small">TARGET DISTANCE</div><div id="distance" class="value target">---</div></div>
+<div><div class="small">TARGET TYPE</div><div id="targetType" class="value target">---</div></div>
 </div>
 </div>
 
@@ -178,6 +138,16 @@ function displayPrice(value) {
  return number.toFixed(number >= 100 ? 2 : 5);
 }
 
+function resetResults() {
+ document.getElementById("signal").textContent = "---";
+ document.getElementById("signal").className = "signal";
+
+ ["entry","confidence","sl","tp","distance","targetType"]
+ .forEach(id => document.getElementById(id).textContent = "---");
+
+ document.getElementById("readings").textContent = "Analysing...";
+}
+
 async function scanMarket() {
  const btn = document.getElementById("scan");
  const status = document.getElementById("status");
@@ -186,16 +156,7 @@ async function scanMarket() {
  btn.textContent = "SCANNING...";
  status.textContent = "Getting market data...";
 
- document.getElementById("signal").textContent = "---";
- document.getElementById("signal").className = "signal";
-
- [
- "entry","confidence","sl","tp","distance","targetType"
- ].forEach(id => {
- document.getElementById(id).textContent = "---";
- });
-
- document.getElementById("readings").textContent = "Analysing...";
+ resetResults();
 
  try {
   const response = await fetch(API + "/api/signal", {
@@ -210,12 +171,35 @@ async function scanMarket() {
 
   const data = await response.json();
 
+  // A normal no-setup result is not a server failure.
+  if (!response.ok && data.noSetup === true) {
+   const signal = document.getElementById("signal");
+   signal.textContent = "NO SETUP";
+   signal.className = "signal no-setup";
+
+   status.textContent = "No qualifying BUY or SELL setup. Waiting for valid conditions.";
+
+   const readings = document.getElementById("readings");
+   readings.textContent =
+    "The market conditions do not currently meet the signal rules.";
+
+   if (data.buyScore !== undefined || data.sellScore !== undefined) {
+     const scores = document.createElement("p");
+     scores.textContent =
+      "BUY score: " + (data.buyScore ?? "N/A") +
+      " | SELL score: " + (data.sellScore ?? "N/A");
+     readings.appendChild(scores);
+   }
+
+   return;
+  }
+
   if (!response.ok) {
-   throw new Error(data.error || "Signal unavailable");
+   throw new Error(data.error || "Server returned an error: " + response.status);
   }
 
   if (data.signal !== "BUY" && data.signal !== "SELL") {
-   throw new Error("No valid directional signal returned.");
+   throw new Error("Unexpected signal response.");
   }
 
   document.getElementById("signal").textContent = data.signal;
@@ -242,10 +226,8 @@ async function scanMarket() {
   (data.readings || []).forEach(item => {
    const p = document.createElement("p");
    const value = Number(item.value);
-
    p.textContent = item.name + ": " +
     (Number.isFinite(value) ? value.toFixed(4) : "N/A");
-
    readings.appendChild(p);
   });
 
@@ -253,9 +235,11 @@ async function scanMarket() {
    "Analysis completed · " + data.symbol + " · " + data.timeframe;
 
  } catch(error) {
+  document.getElementById("signal").textContent = "ERROR";
+  document.getElementById("signal").className = "signal sell";
   status.textContent = "Scan error: " + error.message;
   document.getElementById("readings").textContent =
-   "No valid analysis available.";
+   "Check API connection, market data and server logs.";
  } finally {
   btn.disabled = false;
   btn.textContent = "SCAN MARKET";
