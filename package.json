@@ -1,14 +1,12 @@
-
 {
-  "name": "gpt-trade-pro-sniper",
+  "name": "gpt-trade-pro",
   "version": "1.0.0",
-  "description": "GPT Trade Pro Sniper Trading Bot",
-  "main": "server.js",
+  "private": true,
+  "type": "module",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "cors": "^2.8.5",
     "express": "^4.21.2"
   }
 }
