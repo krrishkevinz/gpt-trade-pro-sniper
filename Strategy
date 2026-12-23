@@ -1,0 +1,181 @@
+// One set of rules, used by BOTH the live signal and the backtest.
+export const WINDOW = 99; // closed candles used for every reading
+
+export const TF_MS = {
+  "1min": 60e3, "5min": 300e3, "15min": 900e3, "30min": 1800e3,
+  "1h": 3600e3, "4h": 14400e3, "1day": 86400e3, "1week": 604800e3
+};
+
+// Chosen timeframe -> the four timeframes that are checked.
+export const TF_SETS = {
+  "1min": ["1min", "5min", "15min", "1h"],
+  "5min": ["5min", "15min", "1h", "4h"],
+  "15min": ["15min", "1h", "4h", "1day"],
+  "30min": ["30min", "1h", "4h", "1day"],
+  "1h": ["15min", "1h", "4h", "1day"],
+  "4h": ["1h", "4h", "1day", "1week"],
+  "1day": ["1h", "4h", "1day", "1week"]
+};
+
+function ema(values, period) {
+  const k = 2 / (period + 1);
+  let result = values[0];
+  for (let i = 1; i < values.length; i++) result = values[i] * k + result * (1 - k);
+  return result;
+}
+
+function wilderRsi(values, period = 14) {
+  let gain = 0, loss = 0;
+  for (let i = 1; i < values.length; i++) {
+    const d = values[i] - values[i - 1];
+    const g = Math.max(d, 0), l = Math.max(-d, 0);
+    if (i <= period) { gain += g / period; loss += l / period; }
+    else { gain = (gain * (period - 1) + g) / period; loss = (loss * (period - 1) + l) / period; }
+  }
+  if (loss === 0) return gain === 0 ? 50 : 100;
+  return 100 - 100 / (1 + gain / loss);
+}
+
+export function riskSettings(symbol, style) {
+  const s = symbol.toUpperCase();
+  const scalp = style === "scalping";
+  if (s.includes("XAU")) return { riskMultiplier: scalp ? 2.0 : 2.8, rewardRatio: 1.8, rangeFilter: 0.30, momentumFilter: 0.45 };
+  if (s.includes("BTC")) return { riskMultiplier: scalp ? 1.8 : 2.5, rewardRatio: 2.0, rangeFilter: 0.30, momentumFilter: 0.45 };
+  return { riskMultiplier: scalp ? 1.2 : 1.8, rewardRatio: 2.0, rangeFilter: 0.25, momentumFilter: 0.35 };
+}
+
+export function defaultSpread(symbol) {
+  const s = symbol.toUpperCase();
+  if (s.includes("XAU")) return 0.30;
+  if (s.includes("BTC")) return 20;
+  if (s.includes("JPY")) return 0.015;
+  return 0.00015;
+}
+
+// Twelve Data rows (newest first, UTC) -> closed candles, oldest first.
+export function closedCandles(rows, interval, now = Date.now()) {
+  return rows.map(r => {
+    const iso = r.datetime.length === 10 ? r.datetime + "T00:00:00Z" : r.datetime.replace(" ", "T") + "Z";
+    const c = { open: +r.open, high: +r.high, low: +r.low, close: +r.close, start: Date.parse(iso) };
+    c.end = c.start + TF_MS[interval];
+    return c;
+  })
+    .filter(c => [c.open, c.high, c.low, c.close, c.start].every(Number.isFinite) && c.end <= now)
+    .sort((a, b) => a.start - b.start);
+}
+
+export function analyse(candles, symbol) {
+  const data = candles.slice(-WINDOW);
+  if (data.length < 55) throw new Error("Not enough closed candles");
+  const closes = data.map(c => c.close);
+  const fast = ema(closes, 20), slow = ema(closes, 50);
+  const last = closes.at(-1);
+  const momentum = last - closes.at(-6);
+  const rsi = wilderRsi(closes);
+  let atr = 0;
+  for (let i = data.length - 14; i < data.length; i++) {
+    atr += Math.max(data[i].high - data[i].low, Math.abs(data[i].high - closes[i - 1]), Math.abs(data[i].low - closes[i - 1]));
+  }
+  atr /= 14;
+
+  const set = riskSettings(symbol, "swing");
+  const ranging = Math.abs(fast - slow) < atr * set.rangeFilter;
+  let score = 0;
+  if (!ranging) {
+    score += 2 * Math.sign(fast - slow);
+    score += Math.sign(last - fast);
+  }
+  if (Math.abs(momentum) >= atr * set.momentumFilter) score += 2 * Math.sign(momentum);
+  if (rsi > 52 && rsi < 70) score++;
+  if (rsi < 48 && rsi > 30) score--;
+
+  let direction = "MIXED";
+  if (!ranging && score >= 3 && rsi <= 70) direction = "BUY";
+  if (!ranging && score <= -3 && rsi >= 30) direction = "SELL";
+
+  const recent = data.slice(-20);
+  return {
+    direction, score, last, fast, slow, momentum, rsi, atr,
+    recentHigh: Math.max(...recent.map(c => c.high)),
+    recentLow: Math.min(...recent.map(c => c.low))
+  };
+}
+
+// Signal = chosen timeframe has a direction, at least one other agrees,
+// and more timeframes agree than disagree.
+export function decide(analyses, selected) {
+  const dir = analyses[selected].direction;
+  const all = Object.values(analyses).map(a => a.direction);
+  const buys = all.filter(d => d === "BUY").length;
+  const sells = all.filter(d => d === "SELL").length;
+  const agree = dir === "BUY" ? buys : sells;
+  const against = dir === "BUY" ? sells : buys;
+  const signal = dir !== "MIXED" && agree >= 2 && agree > against ? dir : null;
+  return { signal, agree, buys, sells, mixed: all.length - buys - sells };
+}
+
+export function levels(signal, entry, atr, symbol, style) {
+  const set = riskSettings(symbol, style);
+  const stop = Math.max(atr * set.riskMultiplier, entry * 0.0001);
+  const side = signal === "BUY" ? 1 : -1;
+  return { side, stop, stopLoss: entry - side * stop, takeProfit: entry + side * stop * set.rewardRatio };
+}
+
+const MAX_HOLD = { "1min": 30, "5min": 40, "15min": 40, "30min": 40, "1h": 60, "4h": 60, "1day": 50 };
+
+// One trade at a time, entry at the next candle's open, spread charged on
+// every trade, only candles already closed at decision time are visible.
+export function backtest(series, selected, symbol, style, spread) {
+  const candles = series[selected];
+  const tfs = TF_SETS[selected];
+  const pointer = Object.fromEntries(tfs.map(t => [t, 0]));
+  const trades = [];
+  let busyUntil = -1, testedFrom = null;
+
+  for (let i = 0; i < candles.length - 1; i++) {
+    const time = candles[i].end;
+    for (const t of tfs) while (pointer[t] < series[t].length && series[t][pointer[t]].end <= time) pointer[t]++;
+    if (tfs.some(t => pointer[t] < 55)) continue;
+    testedFrom ??= time;
+    if (i < busyUntil) continue;
+
+    const analyses = Object.fromEntries(tfs.map(t =>
+      [t, analyse(series[t].slice(Math.max(0, pointer[t] - WINDOW), pointer[t]), symbol)]));
+    const { signal } = decide(analyses, selected);
+    if (!signal) continue;
+
+    const entry = candles[i + 1].open;
+    const { side, stop, stopLoss, takeProfit } = levels(signal, entry, analyses[selected].atr, symbol, style);
+    let exit = null, outcome = null, k = i + 1;
+    for (; k < candles.length && k <= i + MAX_HOLD[selected]; k++) {
+      const c = candles[k];
+      // If both levels sit inside one candle, assume the stop was hit first.
+      if (side === 1 ? c.low <= stopLoss : c.high >= stopLoss) {
+        exit = side === 1 ? Math.min(c.open, stopLoss) : Math.max(c.open, stopLoss);
+        outcome = "LOSS"; break;
+      }
+      if (side === 1 ? c.high >= takeProfit : c.low <= takeProfit) { exit = takeProfit; outcome = "WIN"; break; }
+    }
+    if (!outcome) {
+      if (k <= i + MAX_HOLD[selected]) break; // data ended with the trade still open
+      k--; exit = candles[k].close; outcome = "TIMEOUT";
+    }
+    trades.push({ direction: signal, entry, exit, outcome, r: (side * (exit - entry) - spread) / stop });
+    busyUntil = k;
+  }
+
+  let total = 0, peak = 0, drawdown = 0;
+  for (const t of trades) { total += t.r; peak = Math.max(peak, total); drawdown = Math.max(drawdown, peak - total); }
+  const count = o => trades.filter(t => t.outcome === o).length;
+  return {
+    totalTrades: trades.length, wins: count("WIN"), losses: count("LOSS"), timeouts: count("TIMEOUT"),
+    profitableRate: trades.length ? (100 * trades.filter(t => t.r > 0).length / trades.length).toFixed(1) + "%" : "n/a",
+    netR: +total.toFixed(2),
+    averageR: trades.length ? +(total / trades.length).toFixed(3) : 0,
+    maxDrawdownR: +drawdown.toFixed(2),
+    from: testedFrom && new Date(testedFrom).toISOString().slice(0, 10),
+    to: candles.length ? new Date(candles.at(-1).end).toISOString().slice(0, 10) : null,
+    spread
+  };
+}
+
